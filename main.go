@@ -1160,95 +1160,11 @@ func displayHistogram(allStats []PodcastStats) { //nolint:funlen // Complex hist
 		return
 	}
 
-	// Find min and max scores for dynamic range
-	minScore := allStats[0].CompositeScore
+	// Calculate histogram data using shared function
+	histData := calculateHistogramData(allStats)
 
-	maxScore := allStats[0].CompositeScore
-	for _, stats := range allStats {
-		if stats.CompositeScore < minScore {
-			minScore = stats.CompositeScore
-		}
-
-		if stats.CompositeScore > maxScore {
-			maxScore = stats.CompositeScore
-		}
-	}
-
-	// Create 10 buckets with dynamic range
-	buckets := make([]int, 10)
-	bucketLabels := make([]string, 10)
-
-	bucketSize := (maxScore - minScore) / 10.0
-	if bucketSize == 0 {
-		bucketSize = 1.0 // Prevent division by zero if all scores are the same
-	}
-
-	// Calculate the maximum width needed for formatting numbers
-	maxWidth := 0
-
-	for i := range 10 {
-		low := minScore + float64(i)*bucketSize
-		high := minScore + float64(i+1)*bucketSize
-		lowStr := fmt.Sprintf("%.1f", low)
-		highStr := fmt.Sprintf("%.1f", high)
-
-		if len(lowStr) > maxWidth {
-			maxWidth = len(lowStr)
-		}
-
-		if len(highStr) > maxWidth {
-			maxWidth = len(highStr)
-		}
-	}
-
-	for i := range 10 {
-		low := minScore + float64(i)*bucketSize
-		high := minScore + float64(i+1)*bucketSize
-		bucketLabels[i] = fmt.Sprintf("%*s - %*s", maxWidth, fmt.Sprintf("%.1f", low), maxWidth, fmt.Sprintf("%.1f", high))
-	}
-
-	// Distribute scores into buckets
-	for _, stats := range allStats {
-		bucketIndex := int((stats.CompositeScore - minScore) / bucketSize)
-		if bucketIndex >= 10 {
-			bucketIndex = 9
-		}
-
-		if bucketIndex < 0 {
-			bucketIndex = 0
-		}
-
-		buckets[bucketIndex]++
-	}
-
-	// Find max count for scaling
-	maxCount := 0
-	for _, count := range buckets {
-		if count > maxCount {
-			maxCount = count
-		}
-	}
-
-	// Display histogram
-	fmt.Printf("Composite Score Distribution (%d podcasts):\n\n", len(allStats))
-
-	barWidth := 50
-
-	for i, count := range buckets {
-		label := bucketLabels[i]
-		bucketNumber := 10 - i // Reverse the bucket numbering
-
-		barLength := 0
-		if maxCount > 0 {
-			barLength = (count * barWidth) / maxCount
-		}
-
-		bar := strings.Repeat("█", barLength)
-		fmt.Printf("%2d: %s |%s %d\n", bucketNumber, label, bar, count)
-	}
-
-	fmt.Printf("\nLegend: Higher scores = More episodes/longer/less frequent/older\n")
-	fmt.Printf("Score = Unlistened Episodes * Avg Length (mins) + Avg Days Between + Days Since Latest\n")
+	// Render and display histogram bars
+	fmt.Print(renderHistogramBars(histData, 0, len(allStats)))
 
 	// Output podcasts sorted by bucket ranking and name
 	fmt.Printf("\n=== PODCAST RANKINGS ===\n\n")
@@ -1267,9 +1183,14 @@ func displayHistogram(allStats []PodcastStats) { //nolint:funlen // Complex hist
 
 	rankings := make([]PodcastRanking, 0, len(allStats))
 
+	bucketSize := (histData.MaxScore - histData.MinScore) / 10.0
+	if bucketSize == 0 {
+		bucketSize = 1.0
+	}
+
 	// Calculate bucket for each podcast and create rankings
 	for _, stats := range allStats {
-		bucketIndex := int((stats.CompositeScore - minScore) / bucketSize)
+		bucketIndex := int((stats.CompositeScore - histData.MinScore) / bucketSize)
 		if bucketIndex >= 10 {
 			bucketIndex = 9
 		}

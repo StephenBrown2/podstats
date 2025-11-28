@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 )
 
 var (
@@ -379,4 +380,156 @@ func analyzePodcastCLI( //nolint:funlen
 	stats.CompositeScore = calculateCompositeScore(stats)
 
 	return stats, nil
+}
+
+// HistogramData holds the calculated histogram bucket data.
+type HistogramData struct {
+	Buckets  []int
+	Labels   []string
+	MaxCount int
+	MinScore float64
+	MaxScore float64
+}
+
+// calculateHistogramData computes histogram bucket data from podcast statistics.
+// Returns bucket counts, labels, max count, and min/max scores for rendering.
+//
+//nolint:funlen // Complex histogram calculation; splitting would reduce cohesion
+func calculateHistogramData(stats []PodcastStats) HistogramData {
+	if len(stats) == 0 {
+		return HistogramData{}
+	}
+
+	// Find min and max scores for dynamic range
+	minScore := stats[0].CompositeScore
+	maxScore := stats[0].CompositeScore
+
+	for _, stat := range stats {
+		if stat.CompositeScore < minScore {
+			minScore = stat.CompositeScore
+		}
+
+		if stat.CompositeScore > maxScore {
+			maxScore = stat.CompositeScore
+		}
+	}
+
+	// Create 10 buckets with dynamic range
+	buckets := make([]int, 10)
+	labels := make([]string, 10)
+
+	bucketSize := (maxScore - minScore) / 10.0
+	if bucketSize == 0 {
+		bucketSize = 1.0 // Prevent division by zero if all scores are the same
+	}
+
+	// Calculate the maximum width needed for formatting numbers
+	maxWidth := 0
+
+	for i := range 10 {
+		low := minScore + float64(i)*bucketSize
+		high := minScore + float64(i+1)*bucketSize
+		lowStr := fmt.Sprintf("%.1f", low)
+		highStr := fmt.Sprintf("%.1f", high)
+
+		if len(lowStr) > maxWidth {
+			maxWidth = len(lowStr)
+		}
+
+		if len(highStr) > maxWidth {
+			maxWidth = len(highStr)
+		}
+	}
+
+	for i := range 10 {
+		low := minScore + float64(i)*bucketSize
+		high := minScore + float64(i+1)*bucketSize
+		labels[i] = fmt.Sprintf("%*s - %*s", maxWidth, fmt.Sprintf("%.1f", low), maxWidth, fmt.Sprintf("%.1f", high))
+	}
+
+	// Distribute scores into buckets
+	for _, stat := range stats {
+		bucketIndex := int((stat.CompositeScore - minScore) / bucketSize)
+		if bucketIndex >= 10 {
+			bucketIndex = 9
+		}
+
+		if bucketIndex < 0 {
+			bucketIndex = 0
+		}
+
+		buckets[bucketIndex]++
+	}
+
+	// Find max count for scaling
+	maxCount := 0
+	for _, count := range buckets {
+		if count > maxCount {
+			maxCount = count
+		}
+	}
+
+	return HistogramData{
+		Buckets:  buckets,
+		Labels:   labels,
+		MaxCount: maxCount,
+		MinScore: minScore,
+		MaxScore: maxScore,
+	}
+}
+
+// renderHistogramBars generates the histogram bar visualization as a string.
+// Takes histogram data, terminal width, and podcast count to produce formatted output.
+func renderHistogramBars(histData HistogramData, terminalWidth, podcastCount int) string {
+	var s strings.Builder
+
+	// Bucket colors for histogram visualization (red to green gradient).
+	var bucketColors = []string{
+		"#FF0000", // Bucket 1: Pure red - most intimidating
+		"#FF3300", // Bucket 2: Red-orange
+		"#FF6600", // Bucket 3: Orange-red
+		"#FF9900", // Bucket 4: Orange
+		"#FFCC00", // Bucket 5: Yellow-orange
+		"#FFFF00", // Bucket 6: Pure yellow
+		"#CCFF00", // Bucket 7: Yellow-green
+		"#99FF00", // Bucket 8: Green-yellow
+		"#66FF00", // Bucket 9: Light green
+		"#00FF00", // Bucket 10: Pure green - most manageable
+	}
+
+	s.WriteString(fmt.Sprintf("Composite Score Distribution (%d podcasts):\n\n", podcastCount))
+
+	barWidth := 50
+	if terminalWidth > 0 && terminalWidth < 80 {
+		barWidth = terminalWidth - 30 // Adjust for smaller terminals
+	}
+
+	for i, count := range histData.Buckets {
+		label := histData.Labels[i]
+		bucketNumber := 10 - i // Reverse the bucket numbering
+
+		barLength := 0
+		if histData.MaxCount > 0 {
+			barLength = (count * barWidth) / histData.MaxCount
+		}
+
+		bar := strings.Repeat("█", barLength)
+		barStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(bucketColors[bucketNumber-1]))
+
+		s.WriteString(fmt.Sprintf("%2d: %s |%s %d\n", bucketNumber, label, barStyle.Render(bar), count))
+	}
+
+	s.WriteString("\n📈 Legend:\n")
+	s.WriteString("• Higher scores = More episodes/longer/less frequent/older\n")
+	s.WriteString("• Score = Unlistened Episodes × Avg Length (mins) + Avg Days Between + Days Since Latest\n")
+	s.WriteString("• Colors: ")
+	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#00FF00")).Render("Green (manageable)"))
+	s.WriteString(" > ")
+	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFF00")).Render("Yellow"))
+	s.WriteString(" > ")
+	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FF8800")).Render("Orange"))
+	s.WriteString(" > ")
+	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FF0000")).Render("Red (intimidating)"))
+
+	return s.String()
 }

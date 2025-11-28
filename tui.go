@@ -678,7 +678,7 @@ func (m *tuiModel) resultsView() tea.View {
 	return tea.NewView(s.String())
 }
 
-func (m *tuiModel) histogramView() tea.View { //nolint:funlen // Complex view rendering; splitting would hurt readability
+func (m *tuiModel) histogramView() tea.View {
 	var s strings.Builder
 
 	s.WriteString(titleStyle.Render("📊 Composite Score Histogram"))
@@ -692,65 +692,13 @@ func (m *tuiModel) histogramView() tea.View { //nolint:funlen // Complex view re
 		return tea.NewView(s.String())
 	}
 
-	// Display histogram bars
-	barWidth := 50
-	if m.width > 0 && m.width < 80 {
-		barWidth = m.width - 30 // Adjust for smaller terminals
+	// Render histogram bars using shared function
+	histData := HistogramData{
+		Buckets:  m.histogramModel.buckets,
+		Labels:   m.histogramModel.labels,
+		MaxCount: m.histogramModel.maxCount,
 	}
-
-	for i, count := range m.histogramModel.buckets {
-		label := m.histogramModel.labels[i]
-		bucketNumber := 10 - i // Reverse the bucket numbering for priority display
-
-		barLength := 0
-		if m.histogramModel.maxCount > 0 {
-			barLength = (count * barWidth) / m.histogramModel.maxCount
-		}
-
-		// Create bar with color gradient - continuous scale from red to green
-		bar := strings.Repeat("█", barLength)
-		barStyle := lipgloss.NewStyle()
-
-		// Create a smooth gradient from red (bucket 1) to green (bucket 10)
-		// Using HSL-like interpolation for smooth transitions
-		switch bucketNumber {
-		case 1:
-			barStyle = barStyle.Foreground(lipgloss.Color("#FF0000")) // Pure red - most intimidating
-		case 2:
-			barStyle = barStyle.Foreground(lipgloss.Color("#FF3300")) // Red-orange
-		case 3:
-			barStyle = barStyle.Foreground(lipgloss.Color("#FF6600")) // Orange-red
-		case 4:
-			barStyle = barStyle.Foreground(lipgloss.Color("#FF9900")) // Orange
-		case 5:
-			barStyle = barStyle.Foreground(lipgloss.Color("#FFCC00")) // Yellow-orange
-		case 6:
-			barStyle = barStyle.Foreground(lipgloss.Color("#FFFF00")) // Pure yellow
-		case 7:
-			barStyle = barStyle.Foreground(lipgloss.Color("#CCFF00")) // Yellow-green
-		case 8:
-			barStyle = barStyle.Foreground(lipgloss.Color("#99FF00")) // Green-yellow
-		case 9:
-			barStyle = barStyle.Foreground(lipgloss.Color("#66FF00")) // Light green
-		case 10:
-			barStyle = barStyle.Foreground(lipgloss.Color("#00FF00")) // Pure green - most manageable
-		}
-
-		s.WriteString(fmt.Sprintf("%2d: %s |%s %d\n",
-			bucketNumber, label, barStyle.Render(bar), count))
-	}
-
-	s.WriteString("\n📈 Legend:\n")
-	s.WriteString("• Higher scores = More episodes/longer/less frequent/older\n")
-	s.WriteString("• Score = Unlistened Episodes × Avg Length (mins) + Avg Days Between + Days Since Latest\n")
-	s.WriteString("• Colors: ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#00FF00")).Render("Green (manageable)"))
-	s.WriteString(" > ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFF00")).Render("Yellow"))
-	s.WriteString(" > ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FF8800")).Render("Orange"))
-	s.WriteString(" > ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FF0000")).Render("Red (intimidating)"))
+	s.WriteString(renderHistogramBars(histData, m.width, len(m.histogramModel.stats)))
 
 	s.WriteString("\n\n💡 ")
 	s.WriteString(lipgloss.NewStyle().Italic(true).Render("Press 'r' to return to results"))

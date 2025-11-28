@@ -340,88 +340,15 @@ func (m *tuiModel) updateHistogramScreen(msg tea.Msg) {
 	}
 }
 
-// Histogram calculation logic; splitting would reduce cohesion.
-//
-//nolint:funlen,revive // Receiver unused; keep as method for cohesion
-func (m *tuiModel) generateHistogram(stats []PodcastStats) histogramModel {
-	if len(stats) == 0 {
-		return histogramModel{}
-	}
-
-	// Find min and max scores for dynamic range
-	minScore := stats[0].CompositeScore
-
-	maxScore := stats[0].CompositeScore
-	for _, stat := range stats {
-		if stat.CompositeScore < minScore {
-			minScore = stat.CompositeScore
-		}
-
-		if stat.CompositeScore > maxScore {
-			maxScore = stat.CompositeScore
-		}
-	}
-
-	// Create 10 buckets with dynamic range
-	buckets := make([]int, 10)
-	labels := make([]string, 10)
-
-	bucketSize := (maxScore - minScore) / 10.0
-	if bucketSize == 0 {
-		bucketSize = 1.0 // Prevent division by zero if all scores are the same
-	}
-
-	// Calculate the maximum width needed for formatting numbers
-	maxWidth := 0
-
-	for i := range 10 {
-		low := minScore + float64(i)*bucketSize
-		high := minScore + float64(i+1)*bucketSize
-		lowStr := fmt.Sprintf("%.1f", low)
-		highStr := fmt.Sprintf("%.1f", high)
-
-		if len(lowStr) > maxWidth {
-			maxWidth = len(lowStr)
-		}
-
-		if len(highStr) > maxWidth {
-			maxWidth = len(highStr)
-		}
-	}
-
-	for i := range 10 {
-		low := minScore + float64(i)*bucketSize
-		high := minScore + float64(i+1)*bucketSize
-		labels[i] = fmt.Sprintf("%*s - %*s", maxWidth, fmt.Sprintf("%.1f", low), maxWidth, fmt.Sprintf("%.1f", high))
-	}
-
-	// Distribute scores into buckets
-	for _, stat := range stats {
-		bucketIndex := int((stat.CompositeScore - minScore) / bucketSize)
-		if bucketIndex >= 10 {
-			bucketIndex = 9
-		}
-
-		if bucketIndex < 0 {
-			bucketIndex = 0
-		}
-
-		buckets[bucketIndex]++
-	}
-
-	// Find max count for scaling
-	maxCount := 0
-	for _, count := range buckets {
-		if count > maxCount {
-			maxCount = count
-		}
-	}
+// Histogram calculation logic delegated to shared function.
+func (m *tuiModel) generateHistogram(stats []PodcastStats) histogramModel { //nolint:revive // Receiver required for method consistency
+	histData := calculateHistogramData(stats)
 
 	return histogramModel{
 		stats:    stats,
-		buckets:  buckets,
-		labels:   labels,
-		maxCount: maxCount,
+		buckets:  histData.Buckets,
+		labels:   histData.Labels,
+		maxCount: histData.MaxCount,
 	}
 }
 
