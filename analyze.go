@@ -478,24 +478,136 @@ func calculateHistogramData(stats []PodcastStats) HistogramData {
 	}
 }
 
+// rgbToHSL converts RGB [0..255] to HSL [0..1, 0..1, 0..1].
+func rgbToHSL(r, g, b int) (float64, float64, float64) {
+	redFloat := float64(r) / 255.0
+	greenFloat := float64(g) / 255.0
+	blueFloat := float64(b) / 255.0
+
+	maxVal := max(redFloat, max(greenFloat, blueFloat))
+	minVal := min(redFloat, min(greenFloat, blueFloat))
+	lightness := (maxVal + minVal) / 2.0
+
+	var hue, saturation float64
+	if maxVal == minVal {
+		hue, saturation = 0, 0 // achromatic
+	} else {
+		delta := maxVal - minVal
+		if lightness > 0.5 {
+			saturation = delta / (2.0 - maxVal - minVal)
+		} else {
+			saturation = delta / (maxVal + minVal)
+		}
+
+		switch maxVal {
+		case redFloat:
+			hue = (greenFloat - blueFloat) / delta
+			if greenFloat < blueFloat {
+				hue += 6.0
+			}
+		case greenFloat:
+			hue = (blueFloat-redFloat)/delta + 2.0
+		case blueFloat:
+			hue = (redFloat-greenFloat)/delta + 4.0
+		}
+
+		hue /= 6.0
+	}
+
+	return hue, saturation, lightness
+}
+
+// hslToRGB converts HSL [0..1, 0..1, 0..1] to RGB [0..255].
+func hslToRGB(hue, saturation, lightness float64) (int, int, int) {
+	hueToRGB := func(pVal, qVal, tVal float64) float64 {
+		if tVal < 0 {
+			tVal++
+		}
+
+		if tVal > 1 {
+			tVal--
+		}
+
+		if tVal < 1.0/6.0 {
+			return pVal + (qVal-pVal)*6.0*tVal
+		}
+
+		if tVal < 1.0/2.0 {
+			return qVal
+		}
+
+		if tVal < 2.0/3.0 {
+			return pVal + (qVal-pVal)*(2.0/3.0-tVal)*6.0
+		}
+
+		return pVal
+	}
+
+	var redFloat, greenFloat, blueFloat float64
+	if saturation == 0 {
+		redFloat, greenFloat, blueFloat = lightness, lightness, lightness // achromatic
+	} else {
+		var qVal float64
+		if lightness < 0.5 {
+			qVal = lightness * (1 + saturation)
+		} else {
+			qVal = lightness + saturation - lightness*saturation
+		}
+
+		pVal := 2*lightness - qVal
+		redFloat = hueToRGB(pVal, qVal, hue+1.0/3.0)
+		greenFloat = hueToRGB(pVal, qVal, hue)
+		blueFloat = hueToRGB(pVal, qVal, hue-1.0/3.0)
+	}
+
+	return int(redFloat*255 + 0.5), int(greenFloat*255 + 0.5), int(blueFloat*255 + 0.5)
+}
+
+// gradientColors produces an HSL-interpolated gradient between two hex color strings.
+// Interpolates hue, saturation, and lightness independently for smoother perceptual transitions.
+// Returns at least 1 color (start) if bucketCount < 2.
+func gradientColors(startHex, endHex string, bucketCount int) []string {
+	if bucketCount <= 1 {
+		return []string{startHex}
+	}
+
+	// Convert hex strings to color.Color and extract RGB components
+	extractRGB := func(hexStr string) (int, int, int) {
+		col := lipgloss.Color(hexStr)
+		r, g, b, _ := col.RGBA()
+		// RGBA() returns uint32 values in range [0, 0xffff], so we need to scale down to [0, 255]
+		return int(r >> 8), int(g >> 8), int(b >> 8)
+	}
+
+	startR, startG, startB := extractRGB(startHex)
+	endR, endG, endB := extractRGB(endHex)
+
+	// Convert to HSL
+	startH, startS, startL := rgbToHSL(startR, startG, startB)
+	endH, endS, endL := rgbToHSL(endR, endG, endB)
+
+	// Interpolate in HSL space
+	colors := make([]string, bucketCount)
+	for i := range bucketCount {
+		t := float64(i) / float64(bucketCount-1)
+		h := startH + (endH-startH)*t
+		s := startS + (endS-startS)*t
+		l := startL + (endL-startL)*t
+
+		r, g, b := hslToRGB(h, s, l)
+		colors[i] = fmt.Sprintf("#%02X%02X%02X", r, g, b)
+	}
+
+	return colors
+}
+
+// Global bucketColors: HSL-interpolated gradient from red (intimidating) to green (manageable).
+var bucketColors = gradientColors("#FF0000", "#00FF00", 10) //nolint:gochecknoglobals // Styling constants
+
 // renderHistogramBars generates the histogram bar visualization as a string.
 // Takes histogram data, terminal width, and podcast count to produce formatted output.
 func renderHistogramBars(histData HistogramData, terminalWidth, podcastCount int) string {
 	var s strings.Builder
-
-	// Bucket colors for histogram visualization (red to green gradient).
-	var bucketColors = []string{
-		"#FF0000", // Bucket 1: Pure red - most intimidating
-		"#FF3300", // Bucket 2: Red-orange
-		"#FF6600", // Bucket 3: Orange-red
-		"#FF9900", // Bucket 4: Orange
-		"#FFCC00", // Bucket 5: Yellow-orange
-		"#FFFF00", // Bucket 6: Pure yellow
-		"#CCFF00", // Bucket 7: Yellow-green
-		"#99FF00", // Bucket 8: Green-yellow
-		"#66FF00", // Bucket 9: Light green
-		"#00FF00", // Bucket 10: Pure green - most manageable
-	}
 
 	s.WriteString(fmt.Sprintf("Composite Score Distribution (%d podcasts):\n\n", podcastCount))
 
@@ -506,7 +618,7 @@ func renderHistogramBars(histData HistogramData, terminalWidth, podcastCount int
 
 	for i, count := range histData.Buckets {
 		label := histData.Labels[i]
-		bucketNumber := 10 - i // Reverse the bucket numbering
+		bucketNumber := 10 - i // Reverse numbering for priority semantics
 
 		barLength := 0
 		if histData.MaxCount > 0 {
@@ -523,13 +635,9 @@ func renderHistogramBars(histData HistogramData, terminalWidth, podcastCount int
 	s.WriteString("• Higher scores = More episodes/longer/less frequent/older\n")
 	s.WriteString("• Score = Unlistened Episodes × Avg Length (mins) + Avg Days Between + Days Since Latest\n")
 	s.WriteString("• Colors: ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#00FF00")).Render("Green (manageable)"))
+	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(bucketColors[len(bucketColors)-1])).Render("Green (manageable)"))
 	s.WriteString(" > ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFF00")).Render("Yellow"))
-	s.WriteString(" > ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FF8800")).Render("Orange"))
-	s.WriteString(" > ")
-	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FF0000")).Render("Red (intimidating)"))
+	s.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(bucketColors[0])).Render("Red (intimidating)"))
 
 	return s.String()
 }
